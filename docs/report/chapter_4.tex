@@ -2,7 +2,7 @@
 \section{Kết quả Thực nghiệm}
 
 \subsection{Kiểm chứng Đúng đắn và Profiling KV Cache}
-Trước khi huấn luyện, bộ kiểm thử đơn vị (pytest) xác nhận toàn bộ 29/29 bài kiểm thử đều đạt, trong đó sai số logits giữa chế độ bật và tắt KV Cache ở FP32 đạt $\max |\Delta| < 10^{-5}$ và sinh Greedy trùng khớp 100\% trên 64 token.
+Trước khi huấn luyện, bộ kiểm thử đơn vị (pytest) xác nhận toàn bộ 32/32 bài kiểm thử đều đạt, trong đó sai số logits giữa chế độ bật và tắt KV Cache ở FP32 đạt $\max |\Delta| < 10^{-5}$ và sinh Greedy trùng khớp 100\% trên 64 token.
 
 Bảng~\ref{tab:kv_profile} tổng hợp kết quả đo đạc thực nghiệm trên GPU T4 giữa use\_cache=True và use\_cache=False tại các độ dài $L \in \{128, 512, 1024, 2048\}$ (prompt 64 tokens).
 
@@ -35,29 +35,77 @@ Kết quả đo đạc trên Bảng~\ref{tab:kv_profile} cho thấy dung lượn
 \label{fig:kv_profiling}
 \end{figure}
 
-\subsection{Đường cong Hội tụ Huấn luyện}
-\tbd{Chèn hình loss curve từ file training\_log.jsonl / TensorBoard của pha Pre-train (5.000 steps) và CoT SFT (1.500 steps), kèm nhận xét về độ hội tụ.}
+\subsection{Đường cong Hội tụ Huấn luyện và Kiểm thử Base Model}
+Giai đoạn tiền huấn luyện (Pre-training) cấu hình Compact ($\approx 43{,}8\text{M}$ tham số) được thực hiện trong $5.000$ bước với kích thước lô hiệu dụng $131.072\text{ tokens/step}$ (tổng cộng $\approx 655\text{M}$ tokens đã qua huấn luyện) và lịch học Cosine Annealing ($\text{LR}: 6\times 10^{-4} \rightarrow 6\times 10^{-5}$). Phân tích tệp nhật ký training\_log.jsonl cho thấy giá trị hàm mất mát (train loss) tiếp tục giảm đều ở nửa sau quá trình huấn luyện: trung bình giai đoạn bước $2.796\text{--}2.858$ đạt $0{,}9784$ (thấp nhất $0{,}9027$), và giảm xuống trung bình $0{,}9156$ (thấp nhất $0{,}8502$) ở giai đoạn cuối $4.501\text{--}5.000$, kết thúc tại bước $5.000$ với $\text{Loss} = 0{,}8920$ và $\text{LR} = 6{,}00\times 10^{-5}$ (Hình~\ref{fig:pretrain_loss_curve}).
 
-\subsection{Đánh giá trên GSM8K Test và Test-Time Scaling}
-Bảng~\ref{tab:gsm8k_results} trình bày độ chính xác và mức độ tuân thủ định dạng <think>...</think> trên 1.319 câu hỏi GSM8K Test.
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/pretrain_loss_curve.png}
+\caption{Đường cong Train Loss (thô và EMA) cùng lịch Cosine Learning Rate của pha Pre-training từ dữ liệu training\_log.jsonl (cụm bước $2.796\text{--}2.858$ và $4.501\text{--}5.000$).}
+\label{fig:pretrain_loss_curve}
+\end{figure}
+
+Tiếp theo, mô hình nền tảng (\texttt{step\_005000.pt}) được tinh chỉnh có giám sát (SFT) trên tập dữ liệu hỗn hợp tiếng Việt \texttt{vi\_mixed} ($14.946$ mẫu, trộn cân đối 1:1 giữa $7.473$ mẫu \texttt{vi\_gsm8k} và $7.473$ mẫu \texttt{vi\_alpaca}) trong $2.000$ bước ($\approx 4{,}3$ epochs, \texttt{batch\_size}=4, \texttt{grad\_accum}=8, LR đỉnh $3\times 10^{-5}$ giảm về $3\times 10^{-6}$). Giá trị train loss giảm đều từ $1{,}1824$ (bước $1$) xuống $0{,}7422$ (bước $100$), đạt $0{,}5557$ (bước $1.000$) và ổn định quanh vùng $0{,}48\text{--}0{,}58$ ở cuối chu kỳ (thấp nhất $0{,}4557$ tại bước $1.966$), cho thấy mô hình tiếp thu tốt định dạng hội thoại và chuỗi tư duy mà không bị quá khớp (\textit{overfitting}).
+
+Để đánh giá định tính năng lực ngôn ngữ trước khi tinh chỉnh SFT, nhóm tiến hành sinh văn bản thử nghiệm từ checkpoint step\_005000.pt trên GPU CUDA với câu mồi tiếng Việt:
+
+\begin{quote}
+\small
+\textbf{Prompt:} \textit{``Việt Nam là một quốc gia''} \\
+\textbf{Base Model (step\_005000.pt):} \textit{``Việt Nam là một quốc gia thứ ba được sinh ra tại Việt Nam. Theo kế hoạch, trong một ngày bầu cử ở Syria, 50.9 triệu người chết, vì muốn có thêm nguồn tin thân cậ''} \\
+\textbf{Hiệu năng suy luận:} Tốc độ sinh đạt \textbf{68,1 tokens/s}, thời gian tới token đầu tiên (\textbf{TTFT}) đạt \textbf{16,1 ms}.
+\end{quote}
+
+Kết quả thử nghiệm cho thấy Base Model sau $5.000$ bước đã nắm bắt tốt cấu trúc ngữ pháp, chính tả, dấu thanh tiếng Việt và văn phong văn bản web, đồng thời xác nhận tốc độ suy luận thực tế ($68{,}1\text{ tok/s}$) tương đồng với kết quả profiling DynamicKVCache ở Bảng~\ref{tab:kv_profile}. Tuy nhiên, mô hình vẫn xuất hiện hiện tượng ảo giác thông tin (\textit{hallucination}) và chuyển chủ đề đột ngột; đây là đặc trưng tự nhiên của mô hình kích thước nhỏ trước khi được tinh chỉnh theo chỉ dẫn và chuỗi tư duy (SFT).
+
+Sau khi tinh chỉnh SFT trên tập \texttt{vi\_mixed} ($2.000$ bước), nhóm kiểm thử lại mô hình thành phẩm (\texttt{sft\_step\_002000.pt}) với 3 câu hỏi tiếng Việt đại diện cho hai chế độ hội thoại thông thường và suy luận toán học:
+
+\begin{quote}
+\small
+\textbf{Câu 1 (Hỏi-đáp kiến thức):} \textit{``Thủ đô của Việt Nam là gì?''} \\
+\textbf{SFT Output (48,3 tok/s):} \textit{``Thủ đô của Việt Nam là Moscow, quốc gia nơi chứa nhiều thế hệ.<|eos|>''} \\[4pt]
+\textbf{Câu 2 (Hỏi-đáp mở):} \textit{``Hãy nêu 3 thói quen tốt để học tập hiệu quả.''} \\
+\textbf{SFT Output (63,0 tok/s):} \textit{``Một thói quen tốt để học tập hiệu quả là chia sẻ kiến thức và nghiên cứu. Hãy khám phá thông tin về thói quen tốt để cải thiện kỹ năng viết và cung cấp thông tin bổ ích cho mỗi người.<|eos|>''} \\[4pt]
+\textbf{Câu 3 (Toán suy luận CoT):} \textit{``Lan có 5 quả táo, mua thêm 3 quả rồi cho bạn 2 quả. Hỏi Lan còn bao nhiêu quả táo?''} \\
+\textbf{SFT Output (61,9 tok/s):} \texttt{<think>} \textit{Lan có 5 quả táo (5/10) = 2 quả. Vậy, Lan còn lại 5 quả trong một quả.} \texttt{</think>} \texttt{\#\#\#\# 5<|eos|>}
+\end{quote}
+
+So sánh trước và sau SFT cho thấy sự chuyển biến hành vi rõ rệt: mô hình đã biết bám sát câu hỏi, tự động dừng đúng lúc bằng token \texttt{<|eos|>}, và phân biệt được ngữ cảnh để trả lời trực tiếp ở câu hỏi thường (Câu 1--2) hoặc tự động kích hoạt khối suy luận \texttt{<think>...</think>} kèm \texttt{\#\#\#\#} ở bài toán (Câu 3), dù vẫn còn hạn chế về độ chính xác tri thức thực tế và tính nhẩm do quy mô $43{,}8\text{M}$ tham số.
+
+\subsection{Đánh giá trên GSM8K Tiếng Việt và Test-Time Scaling}
+Bảng~\ref{tab:gsm8k_results} trình bày độ chính xác và mức độ tuân thủ định dạng \texttt{<think>...</think>} khi đánh giá checkpoint SFT (\texttt{sft\_step\_002000.pt}) trên $50$ bài toán đầu tiên của tập kiểm thử \texttt{vi\_gsm8k} (\texttt{k\_pool}=16, \texttt{max\_batch\_k}=8).
 
 \begin{table}[htbp]
 \centering
-\caption{Kết quả Đánh giá Test-Time Scaling trên GSM8K Test (1.319 câu)}
+\caption{Kết quả Đánh giá Test-Time Scaling trên \texttt{vi\_gsm8k} Test (50 câu)}
 \label{tab:gsm8k_results}
 \begin{tabular}{@{}lcc@{}}
 \toprule
 \textbf{Chiến lược} & \textbf{Avg Tokens / Câu} & \textbf{Độ chính xác (\%)} \\ \midrule
-E1: Greedy Pass@1 ($T=0$) & \tbd{-} & \tbd{-} \\
-E2: Majority Voting (Maj@4) & \tbd{-} & \tbd{-} \\
-E3: Majority Voting (Maj@8) & \tbd{-} & \tbd{-} \\
-E4: Majority Voting (Maj@16) & \tbd{-} & \tbd{-} \\
-E5: Heuristic Best-of-N (BoN@8) & \tbd{-} & \tbd{-} \\
-E6: Heuristic Best-of-N (BoN@16) & \tbd{-} & \tbd{-} \\
+E1: Greedy Pass@1 ($T=0$) & $\approx 370$ & 0,0\% (0/50) \\
+E2: Majority Voting (Maj@4) & $\approx 930$ & 2,0\% (1/50) \\
+E3: Majority Voting (Maj@8) & $\approx 1.860$ & 2,0\% (1/50) \\
+E4: Majority Voting (Maj@16) & $\approx 3.720$ & 0,0\% (0/50) \\
+E5: Heuristic Best-of-N (BoN@8) & $\approx 1.860$ & \textbf{6,0\% (3/50)} \\
+E6: Heuristic Best-of-N (BoN@16) & $\approx 3.720$ & 2,0\% (1/50) \\
 \midrule
-Oracle Upper Bound (Pass@16) & \tbd{-} & \tbd{-} \\
-Strict Format Rate (<think> + \#\#\#\#) & -- & \tbd{-} \\ \bottomrule
+Oracle Upper Bound (Pass@16) & $\approx 3.720$ & \textbf{20,0\% (10/50)} \\
+Strict Format Rate (\texttt{<think>} + \texttt{\#\#\#\#}) & -- & \textbf{96,0\% (48/50)} \\ \bottomrule
 \end{tabular}
 \end{table}
 
-\tbd{Chèn hình compute\_accuracy\_frontier.png và accuracy\_vs\_think\_length.png do script scripts/eval\_gsm8k.py xuất ra.}
+Kết quả trên Bảng~\ref{tab:gsm8k_results} và Hình~\ref{fig:compute_frontier}--\ref{fig:think_length} cho thấy ba điểm đáng chú ý: (1) mô hình tuân thủ rất tốt cấu trúc suy luận \texttt{<think>...</think>} và \texttt{\#\#\#\#} với \textbf{Strict Format Rate đạt 96,0\%} (48/50 câu); (2) mở rộng tính toán thời điểm suy luận giúp cải thiện rõ rệt so với giải mã tham lam (\texttt{Pass@1} $= 0{,}0\%$): \texttt{BoN@8} đạt \textbf{6,0\%} và \textbf{Oracle Pass@16 đạt 20,0\%} (10/50 câu có đáp án đúng xuất hiện trong tập 16 ứng viên); tuy nhiên (3) khoảng cách lớn giữa \texttt{Oracle (20,0\%)} và \texttt{Maj@16 (0,0\%)} cho thấy với mô hình dung lượng nhỏ $43{,}8\text{M}$ tham số, các đường suy luận sai vẫn chiếm đa số và phân tán nên bỏ phiếu đa số dễ chọn nhầm đáp án.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/compute_accuracy_frontier.png}
+\caption{Đường biên Compute--Accuracy của các chiến lược Test-Time Scaling trên \texttt{vi\_gsm8k} (50 câu).}
+\label{fig:compute_frontier}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/accuracy_vs_think_length.png}
+\caption{Phân bố tỷ lệ lặp (\textit{Repetition Loop Rate}) và độ chính xác theo các nhóm độ dài chuỗi \texttt{<think>}.}
+\label{fig:think_length}
+\end{figure}

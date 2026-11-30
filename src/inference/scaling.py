@@ -155,7 +155,12 @@ class TestTimeScaler:
 
         # E1: Deterministic Greedy baseline (1x compute)
         greedy_res = self.generator.generate(
-            prompt_ids, max_new_tokens=max_new_tokens, temperature=0.0, use_cache=True, stop_token_ids=[self.eos_id]
+            prompt_ids,
+            max_new_tokens=max_new_tokens,
+            temperature=0.0,
+            repetition_penalty=repetition_penalty,
+            use_cache=True,
+            stop_token_ids=[self.eos_id],
         )
         greedy_cand = self._to_candidate(greedy_res.sequences[0], greedy_res.prompt_len, greedy_res.token_logprobs[0])
         greedy_ok = is_numeric_equal(greedy_cand.extracted_answer, gold_answer)

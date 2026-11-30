@@ -36,6 +36,8 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0, help="0 evaluates full 1,319 GSM8K test split")
     parser.add_argument("--k-pool", type=int, default=16)
     parser.add_argument("--max-batch-k", type=int, default=8)
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--repetition-penalty", type=float, default=1.15)
     args = parser.parse_args()
 
     cfg = ModelConfig.from_yaml(args.config)
@@ -72,7 +74,13 @@ def main() -> None:
 
     for row in test_ds:
         gold_num = row["answer"].rsplit("####", 1)[-1].strip()
-        rec = scaler.evaluate_question(row["question"], gold_num, k_pool=args.k_pool)
+        rec = scaler.evaluate_question(
+            row["question"],
+            gold_num,
+            k_pool=args.k_pool,
+            temperature=args.temperature,
+            repetition_penalty=args.repetition_penalty,
+        )
         records.append(rec)
         first_cands.append(rec.pool[0])
         golds.append(gold_num)
