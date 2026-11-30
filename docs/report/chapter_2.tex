@@ -1,8 +1,31 @@
 % !TEX root = main.tex
 \section{Phương pháp luận}
 
+Quy trình tổng thể của hệ thống từ khâu tiền huấn luyện nền tảng đến suy luận thời điểm suy luận được minh họa trong Hình~\ref{fig:pipeline}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.45cm,
+    box/.style={draw, rounded corners=2pt, minimum width=0.88\columnwidth, minimum height=0.62cm, align=center, font=\footnotesize, fill=gray!8},
+    arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[box] (tok) {Byte-Level BPE ($V=16{,}384$, tách chữ số \texttt{0--9})};
+\node[box, below=of tok] (pre) {Pre-training trên \texttt{train.bin} (43,8M tham số, FP16 AMP)};
+\node[box, below=of pre] (flt) {Lọc rò rỉ 3 tầng (\texttt{Exact}, \texttt{Normalized}, 5-gram Jaccard $\ge 0.80$)};
+\node[box, below=of flt] (sft) {CoT SFT (\texttt{<think>...</think>}, \texttt{ignore\_index=-100})};
+\node[box, below=of sft] (tts) {Test-Time Scaling ($K=16$ rollouts: \texttt{Maj@K}, \texttt{BoN@K}, ORM)};
+\draw[arr] (tok) -- (pre);
+\draw[arr] (pre) -- (flt);
+\draw[arr] (flt) -- (sft);
+\draw[arr] (sft) -- (tts);
+\end{tikzpicture}
+\caption{Quy trình tổng thể từ tiền huấn luyện đến suy luận trên GSM8K.}
+\label{fig:pipeline}
+\end{figure}
+
 \subsection{Bộ mã hóa Byte-Level BPE Tối ưu cho Toán học}
-Chúng tôi tự cài đặt thuật toán Byte-Level BPE thuần Python (không dùng \texttt{tiktoken} hay \texttt{tokenizers}) khởi tạo từ 256 byte UTF-8 cơ bản và học 16.121 phép ghép để đạt kích thước từ vựng mục tiêu $V = 16{,}384$. Điểm then chốt cho bài toán số học là bộ tiền tách từ sử dụng biểu thức chính quy tách riêng từng chữ số đơn lẻ \texttt{0--9}, đảm bảo mọi số nhiều chữ số (ví dụ \texttt{1234}) luôn được mã hóa nhất quán thành các token đơn lẻ \texttt{['1','2','3','4']} thay vì bị gộp ngẫu nhiên theo tần suất.
+Chúng tôi tự cài đặt thuật toán Byte-Level BPE thuần Python (không dùng tiktoken hay tokenizers) khởi tạo từ 256 byte UTF-8 cơ bản và học 16.121 phép ghép để đạt kích thước từ vựng mục tiêu $V = 16{,}384$. Điểm then chốt cho bài toán số học là bộ tiền tách từ sử dụng biểu thức chính quy tách riêng từng chữ số đơn lẻ 0--9, đảm bảo mọi số nhiều chữ số (ví dụ 1234) luôn được mã hóa nhất quán thành các token đơn lẻ ['1','2','3','4'] thay vì bị gộp ngẫu nhiên theo tần suất.
 
 Hệ thống cố định 7 token đặc biệt từ ID 0 đến 6 như trình bày trong Bảng~\ref{tab:special_tokens}.
 
@@ -14,44 +37,192 @@ Hệ thống cố định 7 token đặc biệt từ ID 0 đến 6 như trình b
 \begin{tabular}{@{}cll@{}}
 \toprule
 \textbf{ID} & \textbf{Token} & \textbf{Vai trò} \\ \midrule
-0 & \texttt{<|pad|>} & Đệm độ dài chuỗi trong batch \\
-1 & \texttt{<|bos|>} & Đánh dấu bắt đầu chuỗi \\
-2 & \texttt{<|eos|>} & Đánh dấu kết thúc sinh văn bản \\
-3 & \texttt{<|user|>} & Phân tách phần câu hỏi người dùng \\
-4 & \texttt{<|assistant|>} & Phân tách phần trả lời của mô hình \\
-5 & \texttt{<think>} & Mở đầu khối suy luận từng bước \\
-6 & \texttt{</think>} & Kết thúc khối suy luận trước đáp án \\ \bottomrule
+0 & <|pad|> & Đệm độ dài chuỗi trong batch \\
+1 & <|bos|> & Đánh dấu bắt đầu chuỗi \\
+2 & <|eos|> & Đánh dấu kết thúc sinh văn bản \\
+3 & <|user|> & Phân tách phần câu hỏi người dùng \\
+4 & <|assistant|> & Phân tách phần trả lời của mô hình \\
+5 & <think> & Mở đầu khối suy luận từng bước \\
+6 & </think> & Kết thúc khối suy luận trước đáp án \\ \bottomrule
 \end{tabular}%
 }
 \end{table}
 
 \subsection{Kiến trúc Decoder-Only Transformer}
-Mô hình \texttt{DecoderOnlyLM} được xây dựng theo chuẩn Pre-Norm Decoder-Only \cite{touvron2023llama} với cấu hình Compact gồm $L_{\text{layers}} = 12$ tầng, $d_{\text{model}} = 512$, $n_{\text{heads}} = 8$ đầu truy vấn, $n_{\text{kv\_heads}} = 4$ đầu Key/Value ($d_{\text{head}} = 64$), $d_{\text{ff}} = 1408$, độ dài ngữ cảnh tối đa $L_{\max} = 2048$, và chia sẻ trọng số giữa Embedding và LM Head, cho tổng số tham số chính xác là $43{,}790{,}848$.
+Mô hình DecoderOnlyLM được xây dựng theo chuẩn Pre-Norm Decoder-Only \cite{touvron2023llama} như minh họa ở Hình~\ref{fig:architecture}, với cấu hình Compact gồm $L_{\text{layers}} = 12$ tầng, $d_{\text{model}} = 512$, $n_{\text{heads}} = 8$ đầu truy vấn, $n_{\text{kv\_heads}} = 4$ đầu Key/Value ($d_{\text{head}} = 64$), $d_{\text{ff}} = 1408$, độ dài ngữ cảnh tối đa $L_{\max} = 2048$, và chia sẻ trọng số giữa Embedding và LM Head, cho tổng số tham số chính xác là $43{,}790{,}848$.
 
-Các thành phần lõi được lập trình tường minh bằng phép toán tensor PyTorch. Trước hết, RMSNorm thực hiện chuẩn hóa trước mỗi khối con không dùng bias nhằm ổn định gradient:
+\begin{figure}[H]
+\centering
+\resizebox{0.92\columnwidth}{!}{%
+\begin{tikzpicture}[
+    >=Stealth,
+    font=\small,
+    block/.style={draw=black!75, rounded corners=3pt, minimum width=5.2cm, minimum height=0.65cm, align=center, fill=blue!5},
+    norm/.style={draw=black!75, rounded corners=3pt, minimum width=5.2cm, minimum height=0.55cm, align=center, fill=orange!8},
+    io/.style={align=center, font=\small},
+    add/.style={draw=black!75, circle, inner sep=1pt, minimum size=0.45cm, fill=white},
+    cache/.style={draw=black!75, rounded corners=3pt, minimum width=2.0cm, minimum height=0.85cm, align=center, fill=green!7},
+    arrow/.style={->, thick, draw=black!75}
+]
+    % Nodes (bottom to top)
+    \node[io] (input) at (0, 0) {Token IDs $(B, L)$};
+    \node[block, fill=gray!8] (emb) at (0, 1.0) {Token Embedding ($V = 16{,}384 \rightarrow d = 512$)};
+
+    \node[norm] (norm1) at (0, 2.35) {RMSNorm ($\epsilon = 10^{-6}$)};
+    \node[block] (gqa) at (0, 3.55) {Grouped-Query Attention\\($8$Q / $4$KV) + RoPE};
+    \node[add] (add1) at (0, 4.65) {$+$};
+
+    \node[norm] (norm2) at (0, 5.55) {RMSNorm ($\epsilon = 10^{-6}$)};
+    \node[block] (ffn) at (0, 6.55) {SwiGLU FFN ($d_{\text{ff}} = 1408$)};
+    \node[add] (add2) at (0, 7.5) {$+$};
+
+    \node[norm] (normf) at (0, 8.75) {Final RMSNorm};
+    \node[block, fill=gray!8] (head) at (0, 9.75) {LM Head (Linear: $512 \rightarrow 16{,}384$)};
+    \node[io] (output) at (0, 10.75) {Logits $(B, L, 16{,}384)$};
+
+    % KV Cache side node (outside blockbox)
+    \node[cache] (kvcache) at (4.85, 3.55) {Dynamic\\KVCache};
+
+    % Transformer block frame
+    \node[draw=black!60, dashed, rounded corners=5pt, inner xsep=0.75cm, inner ysep=0.35cm, fit=(norm1)(gqa)(add1)(norm2)(ffn)(add2)] (blockbox) {};
+    \node[anchor=north east, font=\footnotesize\bfseries] at (blockbox.north east) {$\times 12$ tầng};
+
+    % Main vertical arrows
+    \draw[arrow] (input) -- (emb);
+    \draw[arrow] (emb) -- (norm1);
+    \draw[arrow] (norm1) -- (gqa);
+    \draw[arrow] (gqa) -- (add1);
+    \draw[arrow] (add1) -- (norm2);
+    \draw[arrow] (norm2) -- (ffn);
+    \draw[arrow] (ffn) -- (add2);
+    \draw[arrow] (add2) -- (normf);
+    \draw[arrow] (normf) -- (head);
+    \draw[arrow] (head) -- (output);
+
+    % Residual connections
+    \coordinate (res1) at (0, 1.75);
+    \draw[arrow] (res1) -- (-3.05, 1.75) |- (add1.west);
+    \coordinate (res2) at (0, 5.08);
+    \draw[arrow] (res2) -- (-3.05, 5.08) |- (add2.west);
+
+    % KV Cache connection
+    \draw[<->, thick, draw=black!75] (gqa.east) -- (kvcache.west);
+
+    % Weight tying dashed line
+    \draw[dashed, thick, draw=black!60] (emb.east) -- (6.3, 1.0) |- (head.east)
+        node[pos=0.25, right, align=left, font=\footnotesize] {Chia sẻ\\trọng số};
+\end{tikzpicture}%
+}
+\caption{Kiến trúc Pre-Norm Decoder-Only Transformer của mô hình DecoderOnlyLM.}
+\label{fig:architecture}
+\end{figure}
+
+Các thành phần lõi được lập trình tường minh bằng phép toán tensor PyTorch. Trước hết, RMSNorm \cite{zhang2019rmsnorm} thực hiện chuẩn hóa trước mỗi khối con không dùng bias nhằm ổn định gradient:
 \begin{equation}
     \text{RMSNorm}(\mathbf{x}) = \frac{\mathbf{x}}{\sqrt{\frac{1}{d}\sum_{i=1}^{d} x_i^2 + \epsilon}} \odot \boldsymbol{\gamma}, \quad \epsilon = 10^{-6}.
 \end{equation}
-Tiếp theo, RoPE mã hóa vị trí tương đối trực tiếp lên các vector $Q, K$ với cơ số $\theta = 10{,}000$, giúp tương thích tự nhiên với vị trí \texttt{start\_pos} khi giải mã từng bước \cite{su2021roformer}. Khối Grouped-Query Attention sử dụng tỷ lệ $2:1$ ($8$ query heads chia sẻ $4$ KV heads), cài đặt thủ công phép tính $\text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_{\text{head}}}} + M_{\text{causal}}\right)V$ cùng cờ đối chứng \texttt{attn\_backend="sdpa"}. Cuối cùng, tầng SwiGLU Feed-Forward tính $\text{SwiGLU}(\mathbf{x}) = (\text{SiLU}(\mathbf{x}W_1) \odot (\mathbf{x}W_3))W_2$ với $d_{\text{ff}} = 1408 \approx \frac{8}{3}d_{\text{model}}$.
+Tiếp theo, RoPE mã hóa vị trí tương đối trực tiếp lên các vector $Q, K$ với cơ số $\theta = 10{,}000$, giúp tương thích tự nhiên với vị trí start\_pos khi giải mã từng bước \cite{su2021roformer}. Khối Grouped-Query Attention \cite{ainslie2023gqa} sử dụng tỷ lệ $2:1$ ($8$ query heads chia sẻ $4$ KV heads), cài đặt thủ công phép tính $\text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_{\text{head}}}} + M_{\text{causal}}\right)V$ cùng cờ đối chứng attn\_backend="sdpa". Cuối cùng, tầng SwiGLU Feed-Forward \cite{shazeer2020swiglu} tính $\text{SwiGLU}(\mathbf{x}) = (\text{SiLU}(\mathbf{x}W_1) \odot (\mathbf{x}W_3))W_2$ với $d_{\text{ff}} = 1408 \approx \frac{8}{3}d_{\text{model}}$.
 
 \subsection{Bộ đệm DynamicKVCache và Cơ chế Tái sử dụng Prefix}
-Để tránh tính lại phép chiếu Key/Value cho các token cũ khi sinh tự hồi quy, chúng tôi thiết kế \texttt{DynamicKVCache} dạng bộ đệm tensor cấp phát theo từng đoạn với kích thước khởi tạo \texttt{init\_cap = 128} và tự động mở rộng theo bội số $128$ tối đa đến $2048$. Thiết kế này tránh được chi phí sao chép $O(L^2)$ của \texttt{torch.cat} tại mỗi bước giải mã, đồng thời không lãng phí VRAM cho các chuỗi ngắn. Dung lượng bộ nhớ lý thuyết của KV Cache ở độ chính xác FP16 ($2$ bytes/phần tử) là:
+Để tránh tính lại phép chiếu Key/Value cho các token cũ khi sinh tự hồi quy, chúng tôi thiết kế DynamicKVCache dạng bộ đệm tensor cấp phát theo từng đoạn với kích thước khởi tạo init\_cap = 128 và tự động mở rộng theo bội số $128$ tối đa đến $2048$. Thiết kế này tránh được chi phí sao chép $O(L^2)$ của torch.cat tại mỗi bước giải mã, đồng thời không lãng phí VRAM cho các chuỗi ngắn. Dung lượng bộ nhớ lý thuyết của KV Cache ở độ chính xác FP16 ($2$ bytes/phần tử) là:
 \begin{equation}
     \text{VRAM}_{\text{KV}} = 2 \cdot n_{\text{layers}} \cdot B \cdot n_{\text{kv\_heads}} \cdot L \cdot d_{\text{head}} \cdot 2 \text{ bytes}.
 \end{equation}
 
-Đối với Test-Time Scaling ($K$ nhánh song song), hệ thống sử dụng phương thức \texttt{copy\_batch} (\texttt{repeat\_interleave}) để sao chép vật lý trạng thái KV sau pha Prefill thành $K$ nhánh độc lập, đảm bảo cập nhật từng nhánh an toàn tuyệt đối (bên cạnh cấu trúc \texttt{SharedPrefixKVCache} cho tối ưu bộ nhớ mở rộng).
+Đối với Test-Time Scaling ($K$ nhánh song song), hệ thống sử dụng phương thức copy\_batch (repeat\_interleave) để sao chép vật lý trạng thái KV sau pha Prefill thành $K$ nhánh độc lập như minh họa trong Hình~\ref{fig:kv_mechanism}, đảm bảo cập nhật từng nhánh an toàn tuyệt đối (bên cạnh cấu trúc SharedPrefixKVCache cho tối ưu bộ nhớ mở rộng).
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.35cm and 0.45cm,
+    blk/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, inner sep=4pt, fill=blue!5},
+    arr/.style={-{Stealth[length=2mm]}, semithick}
+]
+\node[blk] (p) {Prompt\\($B=1$)};
+\node[blk, right=of p] (prefill) {Prefill +\\Chunked KV\\(\texttt{cap=128})};
+\node[blk, right=of prefill] (copy) {\texttt{copy\_batch}\\($K=16$ bản sao)};
+\node[blk, right=of copy] (dec) {Decode song song\\nhánh $1\dots K$};
+\draw[arr] (p) -- (prefill);
+\draw[arr] (prefill) -- (copy);
+\draw[arr] (copy) -- (dec);
+\end{tikzpicture}%
+}
+\caption{Cơ chế \texttt{DynamicKVCache} và sao chép prefix cho Test-Time Scaling.}
+\label{fig:kv_mechanism}
+\end{figure}
 
 \subsection{Kiểm soát Rò rỉ Dữ liệu và Huấn luyện CoT SFT}
-Trước khi tinh chỉnh trên tập \texttt{GSM8K train} (7.473 câu), toàn bộ dữ liệu được đưa qua bộ lọc \texttt{LeakageFilter} 3 tầng đối chiếu với 1.319 câu \texttt{GSM8K test}: (1) khớp chính xác nguyên bản, (2) khớp sau chuẩn hóa chữ thường, dấu câu và số, và (3) lọc gần trùng lặp với độ tương đồng 5-gram Jaccard $\ge 0.80$.
+Trước khi tinh chỉnh trên tập GSM8K train (7.473 câu), toàn bộ dữ liệu được đưa qua bộ lọc LeakageFilter 3 tầng đối chiếu với 1.319 câu GSM8K test: (1) khớp chính xác nguyên bản, (2) khớp sau chuẩn hóa chữ thường, dấu câu và số, và (3) lọc gần trùng lặp với độ tương đồng 5-gram Jaccard $\ge 0.80$.
 
-Dữ liệu CoT SFT được làm sạch thẻ \texttt{<<expr=val>>} và định dạng theo khuôn mẫu chuẩn tách biệt quá trình suy luận và đáp án:
+Dữ liệu CoT SFT được làm sạch thẻ <<expr=val>> và định dạng theo khuôn mẫu chuẩn tách biệt quá trình suy luận và đáp án:
 \begin{quote}
-\small\texttt{<|bos|><|user|> \{question\} <|assistant|>} \\
-\texttt{<think> \{reasoning\_steps\} </think>} \\
-\texttt{\#\#\#\# \{final\_answer\}<|eos|>}
+\small <|bos|><|user|> \{question\} <|assistant|> \\
+<think> \{reasoning\_steps\} </think> \\
+\#\#\#\# \{final\_answer\}<|eos|>
 \end{quote}
-Hàm mất mát Cross-Entropy áp dụng cơ chế ẩn nhãn câu hỏi (\texttt{ignore\_index = -100}), chỉ tính gradient cho phần trả lời của mô hình.
+Hàm mất mát Cross-Entropy áp dụng cơ chế ẩn nhãn câu hỏi (ignore\_index = -100), chỉ tính gradient cho phần trả lời của mô hình.
 
 \subsection{Động cơ Test-Time Scaling và Đánh giá GSM8K}
-Với mỗi câu hỏi kiểm thử, chúng tôi đánh giá baseline tất định \texttt{Greedy Pass@1} ($T=0$) và sinh một nhóm chung gồm $K=16$ chuỗi suy luận độc lập ($T=0.7$, $\text{top\_p}=0.95$, $\text{repetition\_penalty}=1.05$) để so sánh công bằng các chiến lược. Chiến lược Majority Voting (\texttt{Maj@4, Maj@8, Maj@16}) chuẩn hóa đáp án số trích xuất được về dạng \texttt{Decimal} và chọn đáp án có số phiếu cao nhất, phá hòa bằng log-probability trung bình. Chiến lược Heuristic Best-of-N (\texttt{BoN@8, BoN@16}) chấm điểm mỗi chuỗi dựa trên mức độ tuân thủ thẻ \texttt{<think>...</think>} + \texttt{\#\#\#\#}, tỷ lệ phép tính số học hợp lệ được kiểm tra an toàn bằng bộ phân tích biểu thức không dùng \texttt{eval()}, và log-probability trung bình. Ngoài ra, mô hình Learned ORM Verifier tùy chọn gắn một đầu tuyến tính lên hidden state tại token đáp án cuối cùng trước \texttt{<|eos|>}, huấn luyện bằng \texttt{BCEWithLogitsLoss} trên các chuỗi sinh thử chia theo cấp độ câu hỏi để hỗ trợ \texttt{BoN@K} và \texttt{Weighted Maj@16}. Cuối cùng, Oracle \texttt{Pass@16} đo tỷ lệ câu hỏi có ít nhất 1 trong 16 chuỗi đúng như cận trên lý thuyết.
+Quy trình tổng thể từ lọc dữ liệu, huấn luyện CoT SFT đến mở rộng tính toán thời điểm suy luận được minh họa ở Hình~\ref{fig:tts_pipeline}. Với mỗi câu hỏi kiểm thử, chúng tôi đánh giá baseline tất định Greedy Pass@1 ($T=0$) và sinh một nhóm chung gồm $K=16$ chuỗi suy luận độc lập ($T=0.7$, $\text{top\_p}=0.95$, $\text{repetition\_penalty}=1.05$) để so sánh công bằng các chiến lược.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\columnwidth}{!}{%
+\begin{tikzpicture}[
+    >=Stealth,
+    font=\small,
+    box/.style={draw=black!75, rounded corners=3pt, minimum height=0.75cm, align=center, fill=blue!5},
+    sftbox/.style={draw=black!75, rounded corners=3pt, minimum height=0.75cm, align=center, fill=orange!8},
+    evalbox/.style={draw=black!75, rounded corners=3pt, minimum height=0.75cm, align=center, fill=green!7},
+    arrow/.style={->, thick, draw=black!75}
+]
+    % Phase 1: Data & CoT SFT
+    \node[sftbox, minimum width=2.5cm] (train) at (-2.3, 6.55) {GSM8K Train\\(7.473 câu)};
+    \node[sftbox, minimum width=2.2cm] (filter) at (0.4, 6.55) {LeakageFilter\\3 tầng};
+    \node[sftbox, minimum width=2.8cm] (sft) at (3.2, 6.55) {Huấn luyện CoT SFT\\(<think> + \#\#\#\#)};
+
+    \node[draw=black!60, dashed, rounded corners=5pt, inner xsep=0.3cm, inner ysep=0.3cm, fit=(train)(filter)(sft)] (p1box) {};
+    \node[anchor=south west, font=\footnotesize\bfseries] at ($(p1box.north west)+(0.1,0.08)$) {Giai đoạn 1: Lọc rò rỉ dữ liệu \& Huấn luyện CoT SFT};
+
+    \draw[arrow] (train) -- (filter);
+    \draw[arrow] (filter) -- (sft);
+
+    % Phase 2: Test-Time Scaling
+    \node[box, fill=gray!8, minimum width=2.5cm] (qtest) at (-2.3, 4.1) {Câu hỏi GSM8K\\Test (1.319)};
+    \node[box, minimum width=3.6cm] (prefill) at (1.4, 4.1) {Prefill + DynamicKVCache};
+
+    \node[box, minimum width=2.5cm] (greedy) at (-2.1, 2.65) {Greedy Decoding\\($T = 0$)};
+    \node[box, minimum width=3.2cm] (sample) at (2.1, 2.65) {copy\_batch ($K = 16$)\\Sampling ($T = 0.7$)};
+
+    \node[evalbox, minimum width=2.0cm] (pass1) at (-2.1, 1.25) {Pass@1};
+    \node[evalbox, minimum width=2.1cm] (maj) at (0.7, 1.25) {Maj@4, 8, 16};
+    \node[evalbox, minimum width=2.4cm] (bon) at (3.4, 1.25) {BoN@8, 16\\(Heuristic / ORM)};
+
+    \node[evalbox, fill=gray!10, minimum width=3.8cm] (eval) at (0.7, 0.05) {Đáp án cuối \& Đánh giá};
+
+    \node[draw=black!60, dashed, rounded corners=5pt, inner xsep=0.3cm, inner ysep=0.3cm, fit=(qtest)(prefill)(greedy)(sample)(pass1)(maj)(bon)(eval)] (p2box) {};
+    \node[anchor=south west, font=\footnotesize\bfseries] at ($(p2box.north west)+(0.1,0.08)$) {Giai đoạn 2: Suy luận \& Test-Time Scaling};
+
+    % Arrows Phase 1 -> Phase 2
+    \draw[arrow, dashed] ([xshift=-0.4cm]sft.south) -- ([xshift=-0.4cm]sft.south |- prefill.north) node[midway, right, font=\footnotesize] {Mô hình SFT};
+
+    % Arrows Phase 2
+    \draw[arrow] (qtest) -- (prefill);
+    \draw[arrow] (prefill.south) -- ++(0, -0.3) -| (greedy.north);
+    \draw[arrow] (prefill.south) -- ++(0, -0.3) -| (sample.north);
+
+    \draw[arrow] (greedy) -- (pass1);
+    \draw[arrow] (sample.south) -- ++(0, -0.25) -| (maj.north);
+    \draw[arrow] (sample.south) -- ++(0, -0.25) -| (bon.north);
+
+    \draw[arrow] (pass1.south) |- (eval.west);
+    \draw[arrow] (maj) -- (eval);
+    \draw[arrow] (bon.south) |- (eval.east);
+\end{tikzpicture}%
+}
+\caption{Pipeline lọc dữ liệu, huấn luyện CoT SFT và Test-Time Scaling trên GSM8K.}
+\label{fig:tts_pipeline}
+\end{figure}
+
+Chiến lược Majority Voting (Maj@4, Maj@8, Maj@16) chuẩn hóa đáp án số trích xuất được về dạng Decimal và chọn đáp án có số phiếu cao nhất, phá hòa bằng log-probability trung bình. Chiến lược Heuristic Best-of-N (BoN@8, BoN@16) chấm điểm mỗi chuỗi dựa trên mức độ tuân thủ thẻ <think>...</think> + \#\#\#\#, tỷ lệ phép tính số học hợp lệ được kiểm tra an toàn bằng bộ phân tích biểu thức không dùng eval(), và log-probability trung bình. Ngoài ra, mô hình Learned ORM Verifier tùy chọn gắn một đầu tuyến tính lên hidden state tại token đáp án cuối cùng trước <|eos|>, huấn luyện bằng BCEWithLogitsLoss trên các chuỗi sinh thử chia theo cấp độ câu hỏi để hỗ trợ BoN@K và Weighted Maj@16. Cuối cùng, Oracle Pass@16 đo tỷ lệ câu hỏi có ít nhất 1 trong 16 chuỗi đúng như cận trên lý thuyết.

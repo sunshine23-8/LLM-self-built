@@ -31,6 +31,7 @@ def main() -> None:
     parser.add_argument("--tokenizer-dir", type=Path, default=Path("artifacts/tokenizer"))
     parser.add_argument("--sft-ckpt", type=Path, required=True)
     parser.add_argument("--orm-ckpt", type=Path, default=None)
+    parser.add_argument("--dataset", choices=["vi_gsm8k", "gsm8k"], default="vi_gsm8k")
     parser.add_argument("--out-dir", type=Path, default=Path("artifacts/gsm8k_eval"))
     parser.add_argument("--limit", type=int, default=0, help="0 evaluates full 1,319 GSM8K test split")
     parser.add_argument("--k-pool", type=int, default=16)
@@ -57,7 +58,10 @@ def main() -> None:
     gen = AutoregressiveGenerator(model, pad_token_id=tok.token_to_id("<|pad|>"), eos_token_id=tok.token_to_id("<|eos|>"))
     scaler = TestTimeScaler(gen, tok, HeuristicCoTScorer(), orm, max_batch_k=args.max_batch_k)
 
-    test_ds = list(load_dataset("openai/gsm8k", "main", split="test"))
+    if args.dataset == "vi_gsm8k":
+        test_ds = list(load_dataset("hllj/vi_gsm8k", split="test"))
+    else:
+        test_ds = list(load_dataset("openai/gsm8k", "main", split="test"))
     if args.limit > 0:
         test_ds = test_ds[: args.limit]
 
