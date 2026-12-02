@@ -11,7 +11,7 @@
 \usepackage{xcolor}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,fit,calc}
-\usepackage{hyperref}
+\usepackage[unicode,bookmarks=false]{hyperref}
 
 \newcommand{\tbd}[1]{\textcolor{red}{\textbf{[TBD: #1]}}}
 
@@ -20,7 +20,7 @@
 \title{Xây dựng Mô hình Ngôn ngữ Suy luận Từ đầu bằng PyTorch Thuần và Tối ưu hóa Test-Time Compute trên Đơn GPU}
 
 \author{
-\IEEEauthorblockN{Tác giả: Trần Thị Hoài Như}
+\IEEEauthorblockN{Trần Thị Hoài Như}
 \IEEEauthorblockA{
 Trường: Đại học Bách Khoa - Đại học Đà Nẵng \\
 Email: 102240267@sv1.dut.udn.vn \\
@@ -31,7 +31,7 @@ Mã nguồn: \url{https://github.com/sunshine23-8/LLM-self-built}
 \maketitle
 
 \begin{abstract}
-Báo cáo này trình bày quy trình thiết kế, tự lập trình từ đầu bằng PyTorch thuần và đánh giá thực nghiệm một mô hình ngôn ngữ lớn phục vụ suy luận toán học trên phần cứng đơn GPU phổ thông (NVIDIA T4 16GB VRAM). Hệ thống gồm hai tầng: (1) Khung Cốt lõi với bộ mã hóa Byte-Level BPE tách chữ số đơn lẻ (vocab\_size = 16,384), kiến trúc Pre-Norm Decoder-Only Transformer (~43,8M tham số) sử dụng RMSNorm, RoPE, GQA, SwiGLU, chia sẻ trọng số Embedding--LM Head, cùng bộ đệm DynamicKVCache tự thiết kế; và (2) Năng lực Suy luận (Hướng C) kết hợp lọc rò rỉ dữ liệu 3 tầng, tinh chỉnh chuỗi tư duy (CoT SFT) với cặp thẻ <think>...</think>, và mở rộng tính toán thời điểm suy luận thông qua Majority Voting (Maj@K), Best-of-N Re-ranking (BoN@K) và bộ kiểm chứng ORM trên tập kiểm thử chuẩn GSM8K (1.319 bài toán). Kết quả thực nghiệm cho thấy bật \texttt{DynamicKVCache} giúp tăng tốc độ sinh lên $2{,}84\times$ ($65{,}0$ so với $22{,}9\text{ tok/s}$) và giảm $3{,}97\times$ Peak VRAM tại ngữ cảnh $L=2048$; sau khi tiền huấn luyện $5.000$ bước (loss $0{,}8920$) và tinh chỉnh SFT hỗn hợp tiếng Việt $2.000$ bước (loss $0{,}46\text{--}0{,}58$), mô hình đạt tỷ lệ tuân thủ định dạng \texttt{<think>...</think>} tới $96{,}0\%$ trên $50$ câu kiểm thử \texttt{vi\_gsm8k}, đồng thời Test-Time Scaling nâng độ chính xác từ $0{,}0\%$ (\texttt{Greedy Pass@1}) lên $6{,}0\%$ (\texttt{BoN@8}) và $20{,}0\%$ (\texttt{Oracle Pass@16}).
+Báo cáo trình bày quy trình tự xây dựng từ đầu bằng PyTorch thuần một mô hình ngôn ngữ suy luận tiếng Việt trên đơn GPU NVIDIA T4 (16GB VRAM). Hệ thống gồm hai tầng: (1) Khung Cốt lõi với bộ mã hóa Byte-Level BPE tách chữ số đơn lẻ (16.384 từ vựng), kiến trúc Pre-Norm Decoder-Only Transformer ($\approx 43{,}8\text{M}$ tham số: RMSNorm, RoPE, GQA, SwiGLU, chia sẻ trọng số Embedding--LM Head) cùng bộ đệm DynamicKVCache; và (2) Năng lực Suy luận gồm lọc rò rỉ 3 tầng, tinh chỉnh chuỗi tư duy (CoT SFT) định dạng <think>...</think>, và Test-Time Scaling (Maj@K, BoN@K) trên 50 câu mẫu của tập vi\_gsm8k Test (1.319 bài toán). Thực nghiệm cho thấy DynamicKVCache tăng tốc sinh $2{,}84\times$ ($65{,}0$ so với $22{,}9\text{ tok/s}$) và giảm $3{,}97\times$ Peak VRAM tại $L=2048$. Sau tiền huấn luyện $5.000$ bước (loss $0{,}8920$) và SFT hỗn hợp $2.000$ bước (loss $0{,}48\text{--}0{,}58$, thấp nhất $0{,}4557$), mô hình đạt $98{,}0\%$ Strict Format Rate; Test-Time Scaling nâng độ chính xác thực tế từ $0{,}0\%$ (Greedy Pass@1) lên $6{,}0\%$ (BoN@8, rep=1,05), với cận trên lý thuyết Oracle Pass@16 đạt $22{,}0\%$ (rep=1,15).
 \end{abstract}
 
 \begin{IEEEkeywords}

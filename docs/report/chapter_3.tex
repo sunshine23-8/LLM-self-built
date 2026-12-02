@@ -1,6 +1,6 @@
 % !TEX root = main.tex
 \section{Thiết lập Thực nghiệm}
-Toàn bộ quá trình tiền huấn luyện, tinh chỉnh và đánh giá được thực hiện trên Google Colab với GPU NVIDIA Tesla T4 (16GB VRAM) sử dụng FP16 Mixed Precision (AMP) và Gradient Checkpointing. Các tham số cốt lõi được tổng hợp trong Bảng~\ref{tab:hparams}.
+Toàn bộ quá trình tiền huấn luyện, tinh chỉnh và đánh giá được thực hiện trên Google Colab và Kaggle với GPU NVIDIA Tesla T4 (16GB VRAM) sử dụng FP16 Mixed Precision (AMP) và Gradient Checkpointing. Các tham số cốt lõi được tổng hợp trong Bảng~\ref{tab:hparams}.
 
 \begin{table}[htbp]
 \centering
@@ -10,12 +10,12 @@ Toàn bộ quá trình tiền huấn luyện, tinh chỉnh và đánh giá đư�
 \begin{tabular}{@{}ll@{}}
 \toprule
 \textbf{Tham số} & \textbf{Giá trị} \\ \midrule
-Mô hình & Compact ($43{,}790{,}848$ tham số; 12L, $d=512$, 8Q/4KV, $d_{\text{ff}}=1408$) \\
-Từ vựng / Context & $V = 16{,}384$ / $L_{\max} = 2048$ (FP16 AMP) \\
-Optimizer & AdamW ($\beta_1=0.9, \beta_2=0.95$, wd $=0.1$, Cosine + 5\% warmup) \\
-Pre-train & FineWeb-2, batch $4\times 16$, $5{,}000$ steps ($\approx 655\text{M}$ tokens), LR $6\times 10^{-4}$ \\
-CoT SFT & GSM8K train ($7{,}473$ gốc; \tbd{-} sạch), batch $4\times 8$, $2{,}000$ steps, LR $3\times 10^{-5}$ \\
-Đánh giá GSM8K & Test ($1{,}319$ câu), $K=16$, $T=0.7$, $\text{top\_p}=0.95$, max\_new\_tokens $=768$ \\ \bottomrule
+Mô hình & Compact ($43.790.848$ tham số; 12L, $d=512$, 8Q/4KV, $d_{\text{ff}}=1408$) \\
+Từ vựng / Context & $V = 16.384$ / $L_{\max} = 2048$ (FP16 AMP) \\
+Optimizer & AdamW ($\beta_1=0{,}9, \beta_2=0{,}95$, wd $=0{,}1$, Cosine + 5\% warmup) \\
+Pre-train & FineWeb-2 (vie\_Latn), batch $4\times 16$, $5.000$ steps ($\approx 655\text{M}$ tokens), LR $6\times 10^{-4}$ \\
+CoT SFT & vi\_mixed ($7.473$ vi\_gsm8k sạch + $7.473$ vi\_alpaca), batch $4\times 8$, $2.000$ steps, LR $3\times 10^{-5}$ \\
+Đánh giá vi\_gsm8k & Test ($50$ mẫu từ $1.319$ câu), $K=16$, $T=0{,}7$, $\text{top\_p}=0{,}95$, rep\_penalty $= 1{,}05/1{,}15$ \\ \bottomrule
 \end{tabular}%
 }
 \end{table}
